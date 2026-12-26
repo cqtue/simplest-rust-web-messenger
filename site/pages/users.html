@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>users — messenger</title>
+    <link rel="stylesheet" href="/resources/styles.css">
+  </head>
+  <body>
+    <header class="topbar"><a href="/">messenger</a></header>
+    <main class="wrap">
+      <div class="panel">
+        <h1>users</h1>
+        <div id="users"><p class="note">checking…</p></div>
+        <p class="note"><a href="/user_profile">my profile</a> · <a href="/">home</a></p>
+      </div>
+    </main>
+    <script src="/resources/auth.js"></script>
+    <script>
+      (async function () {
+        var area = document.getElementById("users");
+        var me = await getCurrentUser();
+        if (!me) { window.location.href = "/login"; return; }
+
+        var res = await apiFetch("/api/users");
+        if (!res.ok || !res.data || !res.data.users) {
+          area.innerHTML =
+            '<p class="error">' +
+            escapeHtml((res.data && res.data.error) || "could not load users") +
+            '</p>';
+          return;
+        }
+
+        var users = res.data.users;
+        if (users.length === 0) {
+          area.innerHTML = '<p class="note">no users yet.</p>';
+          return;
+        }
+
+        area.innerHTML = users.map(function (u) {
+          var msgLink = u.id === me.id
+            ? ''
+            : '<a class="msg-link" href="/chats?user=' + u.id + '">message</a>';
+          return '<div class="user-item">' +
+            '<a href="/user_profile?id=' + u.id + '">' + escapeHtml(u.display_name) + '</a>' +
+            '<span class="uname">@' + escapeHtml(u.username) + '</span>' +
+            '<div class="joined">registered ' + formatDate(u.created_at) + '</div>' +
+            msgLink +
+            '</div>';
+        }).join("");
+      })(); // thats so fucking unreadable i wont change it anyway just crying for you bro
+    </script>
+  </body>
+</html>

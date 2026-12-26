@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>chats — messenger</title>
+    <link rel="stylesheet" href="/resources/styles.css">
+  </head>
+  <body>
+    <header class="topbar"><a href="/">messenger</a></header>
+    <main class="wrap chats-wrap">
+      <div class="chats-layout">
+        <aside class="panel chat-list-panel">
+          <h1>chats</h1>
+          <div id="chats" class="chat-list"><p class="note">loading…</p></div>
+        </aside>
+        <section class="panel chat-main-panel">
+          <h1 id="title">chat</h1>
+          <div id="messages" class="chat-box"><p class="note">loading…</p></div>
+          <form id="send-form" novalidate hidden>
+            <div class="field">
+              <textarea id="content" rows="2" maxlength="2000"
+                        placeholder="write a message…"></textarea>
+            </div>
+            <button type="submit" id="send-btn">send</button>
+            <p class="error" id="error" hidden></p>
+          </form>
+          <p class="note">start a new chat from the <a href="/users">users</a> page ·
+             <a href="/">home</a></p>
+        </section>
+      </div>
+    </main>
+    <script src="/resources/auth.js"></script>
+    <script>
+      (async function () {
+        var listArea = document.getElementById("chats");
+        var title = document.getElementById("title");
+        var box = document.getElementById("messages");
+        var form = document.getElementById("send-form");
+        var input = document.getElementById("content");
+        var sendBtn = document.getElementById("send-btn");
+        var error = document.getElementById("error");
+
+        var me = await getCurrentUser();
+        if (!me) { window.location.href = "/login"; return; }
+
+        var params = new URLSearchParams(window.location.search);
+        var chatsCache = [];    // last list payload, re-rendered for the highlight
+        var selectedId = null;  // id of the chat shown in the right panel
+        var chat = null;        // counterpart profile of the selected chat
+        var msgSig = "";        // signature of the last rendered message list
+        var listSig = "";       // signature of the last rendered chat list
+        var timer = null;
+
+        function formatTime(unixSeconds) {
+          return new Date(unixSeconds * 1000).toLocaleString(undefined, {
+            month: "short", day: "numeric",
+            hour: "2-digit", minute: "2-digit"
+          });
+        }
+
+        /* ✓ sent, ✓✓ read — shown on own messages only */
+        function ticksHtml(readAt) {
+          return '<span class="ticks' + (readAt ? " read" : "") + '">' +
+            (readAt ? "✓✓" : "✓") + "</span>";
+        }
+
+        function renderList() {
+          if (chatsCache.length === 0) {
+            listArea.innerHTML = '<p class="note">no chats yet.</p>';
+            return;
+          }
+          listArea.innerHTML = chatsCache.map(function (c) {
+            var preview;
+            if (c.last_message) {
+              var mine = c.last_message.sender_id === me.id;
+              preview = '<div class="last">' + (mine ? "you: " : "") +
+                escapeHtml(c.last_message.content) +
+                (mine ? " " + ticksHtml(c.last_message.read_at) : "") +
+                '</div>';
+            } else {
+              preview = '<div class="last empty">no messages yet</div>';
+            }
+            var badge = c.unread_count > 0
+              ? ' <span class="unread">' + c.unread_count + '</span>'
+              : "";
+            return '<a class="chat-item' + (c.id === selectedId ? " active" : "") +
+              '" href="/chats?id=' + c.id + '" data-id="' + c.id + '">' +
+              '<span class="cname">' + escapeHtml(c.user.display_name) + badge + '</span>' +
+              '<span class="uname">@' + escapeHtml(c.user.username) + '</span>' +
+              preview +
+              '</a>';
+          }).join("");
+        }
+
+        /* Opening a chat marks the counterpart's messages read on the
+           server; drop the red count right away instead of waiting for
+           the next list poll. */
+        function clearBadge(id) {
+          var changed = false;
+          chatsCache.forEach(function (c) {
+            if (c.id === id && c.unread_count > 0) {
+              c.unread_count = 0;
+              changed = true;
+            }
+          });
+          if (changed) renderList();
+        }
+
+        async function refreshList() {
+          var res = await apiFetch("/api/chats");
+          if (!res.ok || !res.data || !res.data.chats) return;
+          var sig = JSON.stringify(res.data.chats);
+          if (sig === listSig) return;
+          listSig = sig;
+          chatsCache = res.data.chats;
+          renderList();
+        }
+
+        function renderMessages(messages) {
+          if (messages.length === 0) {
+            box.innerHTML = '<p class="note">no messages yet — say hi!</p>';
+            return;
+          }
+          box.innerHTML = messages.map(function (m) {
+            var mine = m.sender_id === me.id;
+            var ticks = mine ? ticksHtml(m.read_at) : "";
+            return '<div class="msg' + (mine ? ' mine' : '') + '">' +
+              '<span class="bubble">' + escapeHtml(m.content) + '</span>' +
+              '<span class="meta">' + formatTime(m.created_at) +
+              (ticks ? ' ' + ticks : '') + '</span>' +
+              '</div>';
+          }).join("");
+          box.scrollTop = box.scrollHeight;
+        }
+
+        /* Returns true when the history was fetched successfully. */
+        async function refreshMessages() {
+          if (!chat) return false;
+          var res = await apiFetch("/api/chats/" + selectedId + "/messages");
+          if (!res.ok || !res.data || !res.data.messages) return false;
+          var messages = res.data.messages;
+          // Re-render on new messages and on read-state changes: the
+          // counterpart reading your messages adds no new ids, so the
+          // signature covers read_at too.
+          var sig = JSON.stringify(messages);
+          if (sig !== msgSig) {
+            msgSig = sig;
+            renderMessages(messages);
+          }
+          return true;
+        }
+
+        async function selectChat(id, updateUrl) {
+          selectedId = id;
+          chat = null;
+          msgSig = "";
+          error.hidden = true;
+          form.hidden = true;
+          title.textContent = "chat";
+          box.innerHTML = '<p class="note">loading…</p>';
+          renderList(); // move the active highlight right away
+
+          var res = await apiFetch("/api/chats/" + id);
+          if (selectedId !== id) return; // another chat was picked meanwhile
+          if (!res.ok || !res.data || !res.data.chat) {
+            box.innerHTML =
+              '<p class="error">could not open this chat. ' +
+              'pick another one on the left.</p>';
+            return;
+          }
+          chat = res.data.chat;
+          if (updateUrl) {
+            window.history.replaceState(null, "", "/chats?id=" + id);
+          }
+          title.innerHTML =
+            '<span class="chat-title">' + escapeHtml(chat.user.display_name) + '</span> ' +
+            '<span class="uname">@' + escapeHtml(chat.user.username) + '</span>';
+          form.hidden = false;
+          input.focus();
+          // The fetch marks the counterpart's messages read; clear the
+          // red count in the list at that moment, client-side.
+          if (await refreshMessages()) clearBadge(id);
+        }
+
+        // Switch chats in place; the plain href still works for
+        // middle-click / open-in-new-tab.
+        listArea.addEventListener("click", function (e) {
+          var link = e.target.closest("a.chat-item");
+          if (!link) return;
+          e.preventDefault();
+          selectChat(parseInt(link.dataset.id, 10), true);
+        });
+
+        form.addEventListener("submit", async function (e) {
+          e.preventDefault();
+          error.hidden = true;
+          var content = input.value;
+          if (!content.trim() || !chat) return;
+
+          sendBtn.disabled = true;
+          var res = await apiFetch("/api/chats/" + selectedId + "/messages", {
+            method: "POST",
+            body: JSON.stringify({ content: content })
+          });
+          sendBtn.disabled = false;
+          if (res.ok) {
+            input.value = "";
+            input.focus();
+            await refreshMessages();
+            await refreshList();
+          } else {
+            showError(error, res.data && res.data.error);
+          }
+        });
+
+        // Enter sends, Shift+Enter inserts a newline.
+        input.addEventListener("keydown", function (e) {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            form.requestSubmit();
+          }
+        });
+
+        // initial load: the list first, then decide what to show
+        var listRes = await apiFetch("/api/chats");
+        if (!listRes.ok || !listRes.data || !listRes.data.chats) {
+          listArea.innerHTML =
+            '<p class="error">' +
+            escapeHtml((listRes.data && listRes.data.error) || "could not load chats") +
+            '</p>';
+          box.innerHTML = '<p class="error">could not load chats.</p>';
+          return;
+        }
+        chatsCache = listRes.data.chats;
+        listSig = JSON.stringify(chatsCache);
+        renderList();
+
+        var pendingUser = params.get("user");
+        var pendingId = params.get("id");
+
+        if (pendingUser !== null) {
+          // starting (or resuming) a chat with a specific user
+          var res2 = await apiFetch("/api/chats", {
+            method: "POST",
+            body: JSON.stringify({ user_id: parseInt(pendingUser, 10) })
+          });
+          if (res2.ok && res2.data && res2.data.chat) {
+            await refreshList();
+            await selectChat(res2.data.chat.id, true);
+          } else {
+            box.innerHTML =
+              '<p class="error">' +
+              escapeHtml((res2.data && res2.data.error) ||
+                "could not open this chat. pick another one on the left.") +
+              '</p>';
+          }
+        } else if (pendingId !== null) {
+          await selectChat(parseInt(pendingId, 10), false);
+        } else if (chatsCache.length > 0) {
+          // no explicit choice — open the most recent chat
+          await selectChat(chatsCache[0].id, true);
+        } else {
+          box.innerHTML =
+            '<p class="note">select a chat on the left, or start one from ' +
+            'the <a href="/users">users</a> page.</p>';
+        }
+
+        timer = setInterval(async function () {
+          await refreshMessages();
+          await refreshList();
+        }, 4000);
+
+        window.addEventListener("beforeunload", function () {
+          if (timer) clearInterval(timer);
+        });
+      })();
+    </script>
+  </body>
+</html>

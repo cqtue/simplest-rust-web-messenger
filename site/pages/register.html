@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>register — messenger</title>
+    <link rel="stylesheet" href="/resources/styles.css">
+  </head>
+  <body>
+    <header class="topbar"><a href="/">messenger</a></header>
+    <main class="wrap">
+      <div class="panel">
+        <h1>register</h1>
+        <form id="register-form" novalidate>
+          <div class="field">
+            <label for="username">username</label>
+            <input type="text" id="username" name="username"
+                   autocomplete="username" autocapitalize="none" spellcheck="false" required>
+          </div>
+          <div class="field">
+            <label for="password">password</label>
+            <input type="password" id="password" name="password"
+                   autocomplete="new-password" required>
+          </div>
+          <div class="field">
+            <label for="confirm">confirm password</label>
+            <input type="password" id="confirm" name="confirm"
+                   autocomplete="new-password" required>
+          </div>
+          <button type="submit">register</button>
+          <p class="error" id="error" hidden></p>
+        </form>
+        <p class="note">username: 3-24 characters, letters, digits, underscore.
+           password: at least 8 characters.</p>
+        <p class="note">already have an account? <a href="/login">log in</a></p>
+      </div>
+    </main>
+    <script src="/resources/auth.js"></script>
+    <script>
+      (async function () {
+        // already logged in? go home
+        if (await getCurrentUser()) { window.location.href = "/"; return; }
+
+        var form = document.getElementById("register-form");
+        var error = document.getElementById("error");
+
+        form.addEventListener("submit", async function (e) {
+          e.preventDefault();
+          error.hidden = true;
+
+          var password = document.getElementById("password").value;
+          var confirm = document.getElementById("confirm").value;
+          if (password !== confirm) {
+            showError(error, "passwords do not match");
+            return;
+          }
+
+          var res = await apiFetch("/api/register", {
+            method: "POST",
+            body: JSON.stringify({
+              username: document.getElementById("username").value.trim(),
+              password: password
+            })
+          });
+          if (res.ok) { window.location.href = "/"; return; }
+          showError(error, res.data && res.data.error);
+        });
+      })();
+    </script>
+  </body>
+</html>

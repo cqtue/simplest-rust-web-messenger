@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>settings — messenger</title>
+    <link rel="stylesheet" href="/resources/styles.css">
+  </head>
+  <body>
+    <header class="topbar"><a href="/">messenger</a></header>
+    <main class="wrap">
+      <div class="panel">
+        <h1>account settings</h1>
+        <p class="note" id="who">checking…</p>
+
+        <h2 class="subhead">change password</h2>
+        <form id="pw-form" novalidate>
+          <div class="field">
+            <label for="current">current password</label>
+            <input type="password" id="current" autocomplete="current-password" required>
+          </div>
+          <div class="field">
+            <label for="new">new password</label>
+            <input type="password" id="new" autocomplete="new-password" required>
+          </div>
+          <div class="field">
+            <label for="confirm">confirm new password</label>
+            <input type="password" id="confirm" autocomplete="new-password" required>
+          </div>
+          <button type="submit">change password</button>
+          <p class="error" id="error" hidden></p>
+          <p class="success" id="ok" hidden>password changed — other sessions have been logged out.</p>
+        </form>
+
+        <p class="note">username: <b id="uname"></b> (cannot be changed) ·
+           <a href="/user_profile">profile</a> · <a href="/">home</a></p>
+      </div>
+    </main>
+    <script src="/resources/auth.js"></script>
+    <script>
+      (async function () {
+        var me = await getCurrentUser();
+        if (!me) { window.location.href = "/login"; return; }
+
+        document.getElementById("who").textContent =
+          "logged in as " + me.display_name + " (@" + me.username + ")";
+        document.getElementById("uname").textContent = me.username;
+
+        var form = document.getElementById("pw-form");
+        var error = document.getElementById("error");
+        var ok = document.getElementById("ok");
+
+        form.addEventListener("submit", async function (e) {
+          e.preventDefault();
+          error.hidden = true;
+          ok.hidden = true;
+
+          var newPw = document.getElementById("new").value;
+          var confirm = document.getElementById("confirm").value;
+          if (newPw !== confirm) {
+            showError(error, "new passwords do not match");
+            return;
+          }
+
+          var res = await apiFetch("/api/password", {
+            method: "POST",
+            body: JSON.stringify({
+              current_password: document.getElementById("current").value,
+              new_password: newPw
+            })
+          });
+          if (res.ok) {
+            ok.hidden = false;
+            form.reset();
+          } else {
+            showError(error, res.data && res.data.error);
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

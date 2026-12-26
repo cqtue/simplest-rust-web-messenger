@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>profile — messenger</title>
+    <link rel="stylesheet" href="/resources/styles.css">
+  </head>
+  <body>
+    <header class="topbar"><a href="/">messenger</a></header>
+    <main class="wrap">
+      <div class="panel">
+        <h1 id="title">profile</h1>
+
+        <div id="view"><p class="note">checking…</p></div>
+
+        <div id="edit" hidden>
+          <h2 class="subhead">edit profile</h2>
+          <form id="edit-form" novalidate>
+            <div class="field">
+              <label for="display_name">display name</label>
+              <input type="text" id="display_name" maxlength="32">
+            </div>
+            <div class="field">
+              <label for="description">description</label>
+              <textarea id="description" rows="4" maxlength="500"></textarea>
+            </div>
+            <p class="note small">your username works as your profile id and cannot be changed.</p>
+            <button type="submit">save changes</button>
+            <p class="error" id="edit-error" hidden></p>
+            <p class="success" id="edit-ok" hidden>profile saved.</p>
+          </form>
+        </div>
+
+        <p class="note"><a href="/users">all users</a> · <a href="/settings">settings</a> · <a href="/">home</a></p>
+      </div>
+    </main>
+    <script src="/resources/auth.js"></script>
+    <script>
+      (async function () {
+        var view = document.getElementById("view");
+        var edit = document.getElementById("edit");
+        var title = document.getElementById("title");
+        var me = await getCurrentUser();
+
+        if (!me) {
+          view.innerHTML = '<p class="note">you are not logged in. <a href="/login">log in</a>.</p>';
+          return;
+        }
+
+        function renderProfile(u) {
+          title.textContent = u.display_name;
+          view.innerHTML =
+            '<p class="profile-line"><span class="label">username:</span> ' + escapeHtml(u.username) + '</p>' +
+            '<p class="profile-line"><span class="label">registered:</span> ' + formatDate(u.created_at) + '</p>' +
+            '<p class="profile-line"><span class="label">description:</span></p>' +
+            (u.description
+              ? '<p class="bio">' + escapeHtml(u.description) + '</p>'
+              : '<p class="bio empty">no description yet.</p>');
+        }
+
+        var params = new URLSearchParams(window.location.search);
+        var targetId = params.get("id");
+
+        if (targetId !== null && parseInt(targetId, 10) !== me.id) {
+          // someone else's profile — read only
+          var res = await apiFetch("/api/users/" + encodeURIComponent(targetId));
+          if (!res.ok || !res.data || !res.data.user) {
+            view.innerHTML =
+              '<p class="error">' +
+              escapeHtml((res.data && res.data.error) || "could not load this profile") +
+              '</p>';
+            return;
+          }
+          renderProfile(res.data.user);
+          view.innerHTML +=
+            '<p class="note"><a href="/chats?user=' + res.data.user.id + '">message</a></p>';
+          return;
+        }
+
+        // my profile — view plus edit form
+        renderProfile(me);
+        document.getElementById("display_name").value = me.display_name;
+        document.getElementById("description").value = me.description;
+        edit.hidden = false;
+
+        var form = document.getElementById("edit-form");
+        var error = document.getElementById("edit-error");
+        var ok = document.getElementById("edit-ok");
+
+        form.addEventListener("submit", async function (e) {
+          e.preventDefault();
+          error.hidden = true;
+          ok.hidden = true;
+
+          var res = await apiFetch("/api/me", {
+            method: "PATCH",
+            body: JSON.stringify({
+              display_name: document.getElementById("display_name").value,
+              description: document.getElementById("description").value
+            })
+          });
+          if (res.ok && res.data && res.data.user) {
+            ok.hidden = false;
+            renderProfile(res.data.user);
+            document.getElementById("display_name").value = res.data.user.display_name;
+            document.getElementById("description").value = res.data.user.description;
+          } else {
+            showError(error, res.data && res.data.error);
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

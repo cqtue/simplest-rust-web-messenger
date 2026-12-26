@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>messenger</title>
+    <link rel="stylesheet" href="/resources/styles.css">
+  </head>
+  <body>
+    <header class="topbar"><a href="/">messenger</a></header>
+    <main class="wrap">
+      <div class="panel">
+        <h1>home</h1>
+        <p id="unread" class="note" hidden></p>
+        <div id="account"><p class="note">checking…</p></div>
+      </div>
+    </main>
+    <script src="/resources/auth.js"></script>
+    <script>
+      (async function () {
+        var area = document.getElementById("account");
+        var unread = document.getElementById("unread");
+        var user = await getCurrentUser();
+
+        /* "you have X new messages!" — refreshed like the chats page */
+        async function refreshUnread() {
+          var res = await apiFetch("/api/chats/unread");
+          if (!res.ok || !res.data || typeof res.data.count !== "number") return;
+          var count = res.data.count;
+          if (count > 0) {
+            unread.innerHTML = "<b>you have " + count + " new message" +
+              (count === 1 ? "" : "s") + "!</b>";
+            unread.hidden = false;
+          } else {
+            unread.hidden = true;
+          }
+        }
+
+        if (user) {
+          var links = '<a href="/user_profile">my profile</a> · <a href="/chats">chats</a> · <a href="/users">users</a> · <a href="/settings">settings</a>';
+          if (String(user.username).toLowerCase() === "admin") {
+            links += ' · <a href="/admin">admin</a>';
+          }
+          area.innerHTML =
+            '<p class="note">logged in as <b>' + escapeHtml(user.display_name) + '</b> (@' + escapeHtml(user.username) + ')</p>' +
+            '<button id="logout-btn">log out</button>' +
+            '<p class="note">' + links + '</p>';
+          document.getElementById("logout-btn").addEventListener("click", logout);
+
+          await refreshUnread();
+          setInterval(refreshUnread, 4000);
+        } else {
+          area.innerHTML =
+            '<p class="note">welcome! please <a href="/login">log in</a> ' +
+            'or <a href="/register">register</a>.</p>';
+        }
+      })();
+    </script>
+  </body>
+</html>

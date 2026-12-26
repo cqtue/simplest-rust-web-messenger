@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>admin — messenger</title>
+    <link rel="stylesheet" href="/resources/styles.css">
+  </head>
+  <body>
+    <header class="topbar"><a href="/">messenger</a></header>
+    <main class="wrap">
+      <div class="panel">
+        <h1>admin</h1>
+        <div id="users"><p class="note">checking…</p></div>
+        <p class="error" id="error" hidden></p>
+        <p class="note"><a href="/">home</a></p>
+      </div>
+    </main>
+    <script src="/resources/auth.js"></script>
+    <script>
+      (async function () {
+        var area = document.getElementById("users");
+        var error = document.getElementById("error");
+
+        var me = await getCurrentUser();
+        if (!me) { window.location.href = "/login"; return; }
+        if (String(me.username).toLowerCase() !== "admin") {
+          window.location.href = "/";
+          return;
+        }
+
+        async function load() {
+          var res = await apiFetch("/api/users");
+          if (!res.ok || !res.data || !res.data.users) {
+            showError(error, (res.data && res.data.error) || "could not load users");
+            return;
+          }
+          error.hidden = true;
+
+          var users = res.data.users;
+          if (users.length === 0) {
+            area.innerHTML = '<p class="note">no users yet.</p>';
+            return;
+          }
+
+          var toolbar =
+            '<div class="bulk-bar">' +
+              '<label class="select-all"><input type="checkbox" id="select-all"> select all</label>' +
+              '<button class="block-btn" id="bulk-block" disabled>block selected</button>' +
+            '</div>';
+
+          var rows = users.map(function (u) {
+            return '<div class="user-item">' +
+              '<input type="checkbox" class="pick" data-id="' + u.id + '"> ' +
+              '<a href="/user_profile?id=' + u.id + '">' + escapeHtml(u.display_name) + '</a>' +
+              '<span class="uname">@' + escapeHtml(u.username) + '</span>' +
+              '<div class="joined">registered ' + formatDate(u.created_at) + '</div>' +
+              '<button class="block-btn" data-id="' + u.id + '" data-name="' + escapeHtml(u.username) + '">block</button>' +
+              '</div>';
+          }).join("");
+
+          area.innerHTML = toolbar + rows;
+
+          var buttons = area.querySelectorAll(".user-item .block-btn");
+          for (var i = 0; i < buttons.length; i++) {
+            buttons[i].addEventListener("click", onBlock);
+          }
+
+          var picks = area.querySelectorAll(".pick");
+          for (var j = 0; j < picks.length; j++) {
+            picks[j].addEventListener("change", refreshBulkBar);
+          }
+          document.getElementById("select-all").addEventListener("change", function () {
+            var boxes = area.querySelectorAll(".pick");
+            for (var k = 0; k < boxes.length; k++) boxes[k].checked = this.checked;
+            refreshBulkBar();
+          });
+          document.getElementById("bulk-block").addEventListener("click", onBulkBlock);
+
+          refreshBulkBar();
+        }
+
+        async function onBlock(ev) {
+          var btn = ev.currentTarget;
+          var id = btn.getAttribute("data-id");
+          var name = btn.getAttribute("data-name");
+          if (!confirm("block @" + name + "? this deletes their account.")) return;
+
+          btn.disabled = true;
+          var res = await apiFetch("/api/users/" + encodeURIComponent(id), { method: "DELETE" });
+          if (!res.ok) {
+            btn.disabled = false;
+            showError(error, (res.data && res.data.error) || "could not block user");
+            return;
+          }
+          if (String(id) === String(me.id)) {
+            // blocked myself — my session is gone, so head to the login page
+            window.location.href = "/login";
+            return;
+          }
+          await load();
+        }
+
+        function selectedIds() {
+          var boxes = area.querySelectorAll(".pick:checked");
+          var ids = [];
+          for (var i = 0; i < boxes.length; i++) ids.push(boxes[i].getAttribute("data-id"));
+          return ids;
+        }
+
+        function refreshBulkBar() {
+          var n = selectedIds().length;
+          var btn = document.getElementById("bulk-block");
+          btn.disabled = n === 0;
+          btn.textContent = n === 0 ? "block selected" : "block selected (" + n + ")";
+
+          var all = area.querySelectorAll(".pick");
+          document.getElementById("select-all").checked = all.length > 0 && n === all.length;
+        }
+
+        async function onBulkBlock() {
+          var ids = selectedIds();
+          if (ids.length === 0) return;
+          var plural = ids.length === 1 ? "" : "s";
+          if (!confirm("block " + ids.length + " selected account" + plural + "? this deletes their account" + plural + ".")) return;
+
+          var btn = document.getElementById("bulk-block");
+          btn.disabled = true;
+          var res = await apiFetch("/api/users", {
+            method: "DELETE",
+            body: JSON.stringify({ ids: ids.map(Number) })
+          });
+          if (!res.ok) {
+            btn.disabled = false;
+            showError(error, (res.data && res.data.error) || "could not block users");
+            return;
+          }
+          if (ids.indexOf(String(me.id)) !== -1) {
+            // blocked myself — my session is gone, so head to the login page
+            window.location.href = "/login";
+            return;
+          }
+          await load();
+        }
+
+        await load();
+      })();
+    </script>
+  </body>
+</html>
